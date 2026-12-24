@@ -50,6 +50,30 @@ where
     Ok(result)
 }
 
+/// Repeat length-one inputs, such as literals, to the length of the other inputs.
+/// Polars does not broadcast plugin inputs, so zipping them directly would drop
+/// every row after the first.
+pub fn broadcast<const N: usize>(inputs: [&Series; N]) -> PolarsResult<[Series; N]> {
+    let len = inputs
+        .iter()
+        .map(|input| input.len())
+        .find(|&len| len != 1)
+        .unwrap_or(1);
+    if let Some(input) = inputs
+        .iter()
+        .find(|input| input.len() != 1 && input.len() != len)
+    {
+        polars_bail!(ShapeMismatch: "inputs have different lengths: {} and {}", len, input.len());
+    }
+    Ok(inputs.map(|input| {
+        if input.len() == len {
+            input.clone()
+        } else {
+            input.new_from_index(0, len)
+        }
+    }))
+}
+
 /// Validate and transform cells in one pass, without a column-sized scratch
 /// vector. Integer, string, null and invalid-value behavior matches parsing.
 pub fn map_cells<T, R, F>(series: &Series, op: F) -> PolarsResult<Series>
@@ -117,7 +141,8 @@ where
     ChunkedArray<T>: FromIterator<Option<R>> + IntoSeries,
     F: Fn(Option<CellIndex>, Option<CellIndex>) -> Option<R> + Sync + Send,
 {
-    parallel_chunks(left.len().min(right.len()), |offset, len| {
+    let [left, right] = broadcast([left, right])?;
+    parallel_chunks(left.len(), |offset, len| {
         let lhs = parse_cell_indices(&left.slice(offset as i64, len))?;
         let rhs = parse_cell_indices(&right.slice(offset as i64, len))?;
         let result: ChunkedArray<T> = lhs.into_iter().zip(rhs).map(|(a, b)| op(a, b)).collect();

@@ -2,7 +2,7 @@ use h3o::{CellIndex, CoordIJ};
 use polars::prelude::*;
 
 use super::utils::{
-    cast_list_u64_to_dtype, for_each_index, map_cell_pairs, parallel_chunks,
+    broadcast, cast_list_u64_to_dtype, for_each_index, map_cell_pairs, parallel_chunks,
     parallel_chunks_with_min, parse_cell_indices, resolve_target_inner_dtype,
 };
 
@@ -24,7 +24,7 @@ pub fn grid_disk(inputs: &[Series]) -> PolarsResult<Series> {
 }
 
 fn grid_lists(inputs: &[Series], disk: bool) -> PolarsResult<Series> {
-    let cell_series = &inputs[0];
+    let mut cell_series = inputs[0].clone();
     let k_series = &inputs[1];
     // Check the input type before radius errors, without parsing the full column.
     parse_cell_indices(&cell_series.slice(0, 0))?;
@@ -48,6 +48,9 @@ fn grid_lists(inputs: &[Series], disk: bool) -> PolarsResult<Series> {
         }
         Some(k)
     } else {
+        if cell_series.len() == 1 {
+            cell_series = cell_series.new_from_index(0, radii.len());
+        }
         if radii.len() != cell_series.len() {
             if disk {
                 polars_bail!(ComputeError: "k_series length ({}) must match cell_series length ({})", radii.len(), cell_series.len());
@@ -122,6 +125,7 @@ pub fn grid_path_cells(
     destination_series: &Series,
 ) -> PolarsResult<Series> {
     let dtype = resolve_target_inner_dtype(origin_series.dtype())?;
+    let [origin_series, destination_series] = broadcast([origin_series, destination_series])?;
     let output = parallel_chunks_with_min(
         origin_series.len().min(destination_series.len()),
         256,
@@ -156,6 +160,7 @@ pub fn grid_path_cells(
 }
 
 pub fn cell_to_local_ij(cell_series: &Series, origin_series: &Series) -> PolarsResult<Series> {
+    let [cell_series, origin_series] = broadcast([cell_series, origin_series])?;
     parallel_chunks_with_min(
         cell_series.len().min(origin_series.len()),
         1024,
@@ -191,6 +196,7 @@ pub fn local_ij_to_cell(
 ) -> PolarsResult<Series> {
     // Validate the H3 dtype before coordinate casts, as in the scalar path.
     parse_cell_indices(&origin_series.slice(0, 0))?;
+    let [origin_series, i_series, j_series] = broadcast([origin_series, i_series, j_series])?;
     let i_coords = i_series.cast(&DataType::Int32)?;
     let j_coords = j_series.cast(&DataType::Int32)?;
     parallel_chunks_with_min(

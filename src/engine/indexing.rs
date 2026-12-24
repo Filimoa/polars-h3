@@ -2,7 +2,8 @@ use h3o::{CellIndex, LatLng, Resolution};
 use polars::prelude::*;
 
 use super::utils::{
-    for_each_index, map_cells, map_index_lists, parallel_chunks, parallel_chunks_with_min,
+    broadcast, for_each_index, map_cells, map_index_lists, parallel_chunks,
+    parallel_chunks_with_min,
 };
 
 fn map_latlng<T, R, F>(
@@ -39,7 +40,8 @@ where
     let resolution = Resolution::try_from(resolution)
         .map_err(|_| polars_err!(ComputeError: "Invalid resolution: {}", resolution))?;
 
-    parallel_chunks(lat_vals.len().min(lng_vals.len()), |offset, len| {
+    let [lat_vals, lng_vals] = broadcast([&lat_vals, &lng_vals])?;
+    parallel_chunks(lat_vals.len(), |offset, len| {
         let lat = lat_vals.slice(offset as i64, len);
         let lng = lng_vals.slice(offset as i64, len);
         let cells: ChunkedArray<T> = lat
