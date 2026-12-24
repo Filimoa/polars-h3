@@ -2,8 +2,9 @@ use h3o::{CellIndex, Resolution};
 use polars::prelude::*;
 
 use super::utils::{
-    cast_list_u64_to_dtype, cast_u64_to_dtype, for_each_index, map_cell_lists, map_cells,
-    parallel_chunks, parallel_chunks_with_min, parse_cell_indices, resolve_target_inner_dtype,
+    broadcast, cast_list_u64_to_dtype, cast_u64_to_dtype, for_each_index, map_cell_lists,
+    map_cells, parallel_chunks, parallel_chunks_with_min, parse_cell_indices,
+    resolve_target_inner_dtype,
 };
 
 fn get_target_resolution(cell: CellIndex, target_res: Option<u8>) -> Option<Resolution> {
@@ -108,9 +109,10 @@ pub fn child_pos_to_cell(
 ) -> PolarsResult<Series> {
     let original_dtype = parent_series.dtype().clone();
     parse_cell_indices(&parent_series.slice(0, 0))?;
+    let [parent_series, pos_series] = broadcast([parent_series, pos_series])?;
     let positions = pos_series.u64()?;
     let resolution = Resolution::try_from(child_res).ok();
-    let children = parallel_chunks(parent_series.len().min(positions.len()), |offset, len| {
+    let children = parallel_chunks(parent_series.len(), |offset, len| {
         let parents = parse_cell_indices(&parent_series.slice(offset as i64, len))?;
         let positions = positions.slice(offset as i64, len);
         let children: UInt64Chunked = parents
