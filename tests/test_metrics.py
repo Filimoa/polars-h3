@@ -1,5 +1,6 @@
 from typing import Union
 
+import h3
 import polars as pl
 import pytest
 
@@ -211,7 +212,7 @@ def test_hexagon_area(test_params):
             {
                 "input": 0,
                 "unit": "km",
-                "output": 1107.712591,
+                "output": 1281.256011,
             },
             id="res0_km",
         ),
@@ -219,7 +220,7 @@ def test_hexagon_area(test_params):
             {
                 "input": 1,
                 "unit": "km",
-                "output": 418.6760055,
+                "output": 483.0568391,
             },
             id="res1_km",
         ),
@@ -227,7 +228,7 @@ def test_hexagon_area(test_params):
             {
                 "input": 0,
                 "unit": "m",
-                "output": 1107712.591,
+                "output": 1281256.011,
             },
             id="res0_m",
         ),
@@ -235,7 +236,7 @@ def test_hexagon_area(test_params):
             {
                 "input": 1,
                 "unit": "m",
-                "output": 418676.0,
+                "output": 483056.8391,
             },
             id="res1_m",
         ),
@@ -384,3 +385,26 @@ def test_get_pentagons_invalid_resolution(resolution: int, dtype: pl.DataType):
 
     with pytest.raises(pl.exceptions.ComputeError, match="Invalid resolution"):
         df.select(plh3.get_pentagons("resolution"))
+
+
+@pytest.mark.parametrize("dtype", [pl.UInt8, pl.UInt32, pl.Int64])
+@pytest.mark.parametrize(
+    ("average", "oracle", "unit"),
+    [
+        (plh3.average_hexagon_area, h3.average_hexagon_area, "km^2"),
+        (plh3.average_hexagon_area, h3.average_hexagon_area, "m^2"),
+        (plh3.average_hexagon_edge_length, h3.average_hexagon_edge_length, "km"),
+        (plh3.average_hexagon_edge_length, h3.average_hexagon_edge_length, "m"),
+    ],
+)
+def test_averages_match_h3_for_integer_resolutions(dtype, average, oracle, unit):
+    df = pl.DataFrame(
+        {"resolution": [*range(16), 16, None]}, schema={"resolution": dtype}
+    )
+    result = df.select(value=average("resolution", unit))["value"]
+
+    assert result.dtype == pl.Float64
+    assert result[:16].to_list() == pytest.approx(
+        [oracle(resolution, unit) for resolution in range(16)]
+    )
+    assert result[16:].to_list() == [None, None]

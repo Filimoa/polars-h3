@@ -111,7 +111,9 @@ def average_hexagon_area(resolution: IntoExprColumn, unit: str = "km^2") -> pl.E
         raise ValueError("Unit must be either 'km^2' or 'm^2'")
 
     resolution_expr = pl.col(resolution) if isinstance(resolution, str) else resolution
-    area_m2 = resolution_expr.replace(_consts.AVG_AREA_M2)
+    area_m2 = resolution_expr.replace_strict(
+        _consts.AVG_AREA_M2, default=None, return_dtype=pl.Float64
+    )
 
     return pl.when(pl.lit(unit) == "km^2").then(area_m2 / 1_000_000).otherwise(area_m2)
 
@@ -210,7 +212,9 @@ def average_hexagon_edge_length(
         raise ValueError("Unit must be either 'km' or 'm'")
 
     resolution_expr = pl.col(resolution) if isinstance(resolution, str) else resolution
-    edge_length_m = resolution_expr.replace(_consts.AVG_EDGE_LENGTH_M)
+    edge_length_m = resolution_expr.replace_strict(
+        _consts.AVG_EDGE_LENGTH_M, default=None, return_dtype=pl.Float64
+    )
 
     return (
         pl.when(pl.lit(unit) == "km")
