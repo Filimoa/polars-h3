@@ -275,7 +275,7 @@ def test_grid_batches_reuse_scratch_without_leaking_partial_pentagon_results(dty
             h.grid_ring("cell", "k"),
             [
                 [CELL],
-                [],
+                h3.grid_ring(PENTAGON, 1),
                 None,
                 None,
                 None,

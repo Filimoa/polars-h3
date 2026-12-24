@@ -1,3 +1,6 @@
+from itertools import pairwise
+
+import h3
 import polars as pl
 import pytest
 
@@ -547,3 +550,39 @@ def test_grid_ring_k_supplied_as_int():
         plh3.grid_ring("cell", 1).list.sort().alias("ring"),
         plh3.grid_disk("cell", 1).list.sort().alias("disk"),
     )
+
+
+@pytest.mark.parametrize("resolution", [0, 1, 5, 9])
+def test_grid_ring_near_pentagons_matches_h3(resolution):
+    cells = sorted(
+        {
+            cell
+            for pentagon in h3.get_pentagons(resolution)
+            for cell in h3.grid_disk(pentagon, 3)
+        }
+    )
+    df = pl.DataFrame({"cell": cells})
+    for k in range(5):
+        rings = df.select(ring=plh3.grid_ring("cell", k))["ring"].to_list()
+        for cell, ring in zip(cells, rings, strict=True):
+            assert sorted(ring) == sorted(h3.grid_ring(cell, k)), (cell, k)
+
+
+def test_grid_path_cells_near_pentagons_has_no_gaps():
+    # h3o cannot resolve the middle cell of this path, so there is no result.
+    unresolved = ("8862000001fffff", "8862000039fffff")
+    pairs = [unresolved] + [
+        (origin, destination)
+        for origin in h3.grid_disk(h3.get_pentagons(8)[0], 2)
+        for destination in h3.grid_disk(origin, 3)
+    ]
+    df = pl.DataFrame(pairs, schema=["origin", "destination"], orient="row")
+    paths = df.select(path=plh3.grid_path_cells("origin", "destination"))["path"]
+
+    assert paths[0] is None
+    assert paths.count() > len(pairs) / 2
+    for (origin, destination), path in zip(pairs, paths.to_list(), strict=True):
+        if path is None:
+            continue
+        assert (path[0], path[-1]) == (origin, destination)
+        assert all(h3.are_neighbor_cells(a, b) for a, b in pairwise(path))
