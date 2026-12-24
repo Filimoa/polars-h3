@@ -1,24 +1,49 @@
-use h3o::CellIndex;
+use h3o::{CellIndex, DirectedEdgeIndex, Resolution, VertexIndex};
 use polars::prelude::*;
 
-use super::utils::{cast_u64_to_dtype, map_cells, map_index_lists};
+use super::utils::{cast_u64_to_dtype, map_cells, map_index_lists, map_indices};
 
-pub fn get_resolution(cell_series: &Series) -> PolarsResult<Series> {
-    map_cells::<UInt32Type, _, _>(cell_series, |cell| {
-        cell.map(|c| u8::from(c.resolution()) as u32)
+/// A valid H3 index of any kind: cell, directed edge, or vertex.
+struct AnyIndex {
+    value: u64,
+    resolution: Resolution,
+}
+
+impl TryFrom<u64> for AnyIndex {
+    type Error = ();
+
+    fn try_from(value: u64) -> Result<Self, Self::Error> {
+        CellIndex::try_from(value)
+            .or_else(|_| DirectedEdgeIndex::try_from(value).map(|edge| edge.origin()))
+            .or_else(|_| VertexIndex::try_from(value).map(|vertex| vertex.owner()))
+            .map(|cell| Self {
+                value,
+                resolution: cell.resolution(),
+            })
+            .map_err(|_| ())
+    }
+}
+
+pub fn get_resolution(index_series: &Series) -> PolarsResult<Series> {
+    map_indices::<AnyIndex, UInt32Type, _, _>(index_series, "h3 index", |index| {
+        index.map(|index| u32::from(u8::from(index.resolution)))
     })
 }
 
 pub fn str_to_int(cell_series: &Series) -> PolarsResult<Series> {
     cell_series.str()?;
-    map_cells::<UInt64Type, _, _>(cell_series, |cell| cell.map(Into::into))
+    map_indices::<AnyIndex, UInt64Type, _, _>(cell_series, "h3 index", |index| {
+        index.map(|index| index.value)
+    })
 }
 
 pub fn int_to_str(cell_series: &Series) -> PolarsResult<Series> {
     if !matches!(cell_series.dtype(), DataType::UInt64 | DataType::Int64) {
         polars_bail!(ComputeError: "Expected UInt64 or Int64, got: {:?}", cell_series.dtype());
     }
-    let values = map_cells::<UInt64Type, _, _>(cell_series, |cell| cell.map(u64::from))?;
+    let values = map_indices::<AnyIndex, UInt64Type, _, _>(cell_series, "h3 index", |index| {
+        index.map(|index| index.value)
+    })?;
     cast_u64_to_dtype(
         &DataType::UInt64,
         Some(&DataType::String),
