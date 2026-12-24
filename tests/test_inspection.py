@@ -1,3 +1,4 @@
+import h3
 import polars as pl
 import pytest
 
@@ -364,3 +365,35 @@ def test_get_icosahedron_faces_invalid(test_params):
         schema=test_params["schema"],
     ).with_columns(faces=plh3.get_icosahedron_faces("h3_cell"))
     assert df["faces"][0] is None
+
+
+@pytest.mark.parametrize("resolution", [0, 5, 15])
+def test_index_inspection_accepts_edges_and_vertexes(resolution):
+    cell = h3.latlng_to_cell(37.77, -122.42, resolution)
+    pentagon = h3.get_pentagons(resolution)[0]
+    indexes = [
+        cell,
+        pentagon,
+        *h3.origin_to_directed_edges(cell),
+        *h3.origin_to_directed_edges(pentagon),
+        *h3.cell_to_vertexes(cell),
+        *h3.cell_to_vertexes(pentagon),
+    ]
+    integers = [h3.str_to_int(index) for index in indexes]
+
+    from_str = pl.DataFrame({"index": [*indexes, "0", None]}).select(
+        resolution=plh3.get_resolution("index"), integer=plh3.str_to_int("index")
+    )
+    assert from_str["resolution"].to_list() == [resolution] * len(indexes) + [None] * 2
+    assert from_str["integer"].to_list() == [*integers, None, None]
+
+    from_int = pl.DataFrame(
+        {"index": [*integers, 0, None]}, schema={"index": pl.UInt64}
+    ).select(resolution=plh3.get_resolution("index"), string=plh3.int_to_str("index"))
+    assert from_int["resolution"].to_list() == [resolution] * len(indexes) + [None] * 2
+    assert from_int["string"].to_list() == [*indexes, None, None]
+
+
+def test_get_resolution_schema_matches_output():
+    lf = pl.LazyFrame({"cell": ["85283473fffffff"]}).select(plh3.get_resolution("cell"))
+    assert lf.collect_schema() == lf.collect().schema == {"cell": pl.UInt32}

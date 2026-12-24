@@ -129,7 +129,7 @@ fn cells_to_multi_polygon_wkt(inputs: &[Series]) -> PolarsResult<Series> {
 
 // ===== Inspection ===== //
 
-#[polars_expr(output_type=UInt8)]
+#[polars_expr(output_type=UInt32)]
 fn get_resolution(inputs: &[Series]) -> PolarsResult<Series> {
     let cell_series = &inputs[0];
     crate::engine::inspection::get_resolution(cell_series)
