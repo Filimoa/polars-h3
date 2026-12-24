@@ -77,8 +77,8 @@ fn grid_lists(inputs: &[Series], disk: bool) -> PolarsResult<Series> {
             len * values_per_cell,
             DataType::UInt64,
         );
-        // Reuse disk scratch across rows. A failed fast traversal must discard
-        // its entire partial result before using the safe pentagon traversal.
+        // Reuse scratch across rows. A failed fast traversal must discard its
+        // entire partial result before using the safe pentagon traversal.
         let mut scratch = Vec::new();
         let mut position = 0;
         for_each_index::<CellIndex, _>(&cells, "h3 cell", |cell| {
@@ -87,8 +87,8 @@ fn grid_lists(inputs: &[Series], disk: bool) -> PolarsResult<Series> {
             match (cell, radius) {
                 (Some(cell), Some(radius)) if radius >= 0 => {
                     let radius = radius as u32;
+                    scratch.clear();
                     if disk {
-                        scratch.clear();
                         let complete = cell
                             .grid_disk_fast(radius)
                             .try_for_each(|cell| cell.map(|cell| scratch.push(u64::from(cell))))
@@ -97,13 +97,21 @@ fn grid_lists(inputs: &[Series], disk: bool) -> PolarsResult<Series> {
                             scratch.clear();
                             scratch.extend(cell.grid_disk_safe(radius).map(u64::from));
                         }
-                        builder.append_slice(&scratch);
                     } else {
-                        // Preserve the existing fast-ring API's pentagon behavior.
-                        builder.append_values_iter(
-                            cell.grid_ring_fast(radius).flatten().map(u64::from),
-                        );
+                        let complete = cell
+                            .grid_ring_fast(radius)
+                            .try_for_each(|cell| cell.map(|cell| scratch.push(u64::from(cell))))
+                            .is_some();
+                        if !complete {
+                            scratch.clear();
+                            scratch.extend(
+                                cell.grid_disk_distances_safe(radius)
+                                    .filter(|&(_, distance)| distance == radius)
+                                    .map(|(cell, _)| u64::from(cell)),
+                            );
+                        }
                     }
+                    builder.append_slice(&scratch);
                 },
                 _ => builder.append_null(),
             }
@@ -134,15 +142,23 @@ pub fn grid_path_cells(
                 len * 8,
                 DataType::UInt64,
             );
+            let mut scratch = Vec::new();
             for (origin, destination) in origins.into_iter().zip(destinations) {
-                let path = origin
+                scratch.clear();
+                // A step that cannot be resolved near a pentagon invalidates the
+                // whole path; skipping it would return a path with a gap.
+                let complete = origin
                     .zip(destination)
-                    .and_then(|(org, dst)| org.grid_path_cells(dst).ok());
-                match path {
-                    Some(path) => {
-                        builder.append_values_iter(path.filter_map(Result::ok).map(u64::from))
-                    },
-                    None => builder.append_null(),
+                    .and_then(|(org, dst)| org.grid_path_cells(dst).ok())
+                    .and_then(|mut path| {
+                        path.try_for_each(|cell| cell.map(|cell| scratch.push(u64::from(cell))))
+                            .ok()
+                    })
+                    .is_some();
+                if complete {
+                    builder.append_slice(&scratch);
+                } else {
+                    builder.append_null();
                 }
             }
             Ok(builder.finish().into_series())

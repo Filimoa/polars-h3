@@ -106,7 +106,8 @@ plh3.grid_path_cells(
 ) -> pl.Expr
 ```
 
-Return a minimal contiguous path including both endpoints.
+Return a minimal contiguous path including both endpoints, or `null` when no path
+can be resolved, which can happen near pentagons.
 
 ```python
 import polars as pl
